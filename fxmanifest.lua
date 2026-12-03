@@ -3,8 +3,8 @@ game 'gta5'
 lua54 'yes'
 
 author 'DANIELGDM180'
-description 'Vehicle HUD with speedometer, RPM, fuel, engine health, seatbelt/ejection system, and live odometer'
-version '2.0.0'
+description 'Vehicle HUD with speedometer, RPM, fuel, engine health, seatbelt/ejection system, and optional odometer'
+version '2.1.0'
 
 ui_page 'html/ui.html'
 
@@ -19,14 +19,4 @@ files {
 client_scripts {
     'config.lua',
     'client/client.lua'
-}
-
-shared_scripts {
-	'@ox_lib/init.lua'
-}
-
-dependencies {
-    'LegacyFuel',
-    'ox_lib',
-    'jg-vehiclemileage',
 }
