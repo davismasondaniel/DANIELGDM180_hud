@@ -19,5 +19,3 @@ client_scripts {
     'client/client.lua'
 }
 
--- Enable NUI callback strict mode on FiveM Legacy as well as Enhanced.
-nui_callback_strict_mode 'true'
