@@ -1,31 +1,45 @@
--- config.lua
--- This file is used to configure keybinds for the car HUD script.
-
 Config = {}
 
--- Keybind for toggling the seatbelt
--- Default: "B" (keyboard)
--- You can find a list of FiveM keybinds here: https://docs.fivem.net/docs/game-references/controls/
+-- Display
+Config.SpeedUnit = 'mph' -- 'mph' or 'kmh'
+Config.RefreshRate = 100 -- HUD updates while driving (ms)
+Config.IdleRefreshRate = 500 -- polling while not in a vehicle (ms)
+
+-- Integrations are optional. The HUD falls back to GTA's native fuel level.
+Config.FuelProvider = 'native' -- 'native' or 'legacyfuel'
+Config.FuelResource = 'LegacyFuel'
+
+-- Optional jg-vehiclemileage integration. If unavailable, odometer shows --.
+Config.MileageEnabled = true
+Config.MileageResource = 'jg-vehiclemileage'
+
+-- Seatbelt and crash ejection
+Config.SeatbeltEnabled = true
 Config.ToggleSeatbeltKey = 'B'
+Config.EjectionEnabled = true
+Config.EjectionMinSpeed = 15.0 -- metres per second (~34 mph)
+Config.EjectionDeceleration = 12.0 -- metres per second lost between samples
+Config.EjectionCooldown = 5000 -- milliseconds
+Config.RagdollDuration = 3500 -- milliseconds
 
--- Refresh rate for the HUD updates in milliseconds
--- A lower value means more frequent updates (smoother but more resource intensive)
--- A higher value means less frequent updates (less smooth but less resource intensive)
--- Default: 100 (10 frames per second)
-Config.RefreshRate = 100
-
--- Keybind for toggling the HUDSetting
--- Default: "" (keyboard)
--- You can find a list of FiveM keybinds here: https://docs.fivem.net/docs/game-references/controls/
-Config.HUDSettings = ''
-
--- KVP key used to persist HUD position/scale settings (per-player, via SetResourceKvp)
--- Change this if it clashes with another resource's KVP namespace
-Config.KvpKey = 'change me'
-
--- Default HUD position/scale, used on first run and by the "Reset" button in the settings menu
+-- HUD settings command and persistence
+Config.SettingsCommand = 'hudsettings'
+Config.SettingsKey = '' -- empty = unbound; players can bind it in FiveM keybind settings
+Config.KvpKey = 'danielgdm180_hud:settings:v3'
 Config.DefaultHudSettings = {
-    scale = 0.80,
-    bottom = 2,
+    scale = 0.90,
+    bottom = 4,
     left = 91
 }
+
+-- Safe bounds for the in-game settings sliders
+Config.SettingsLimits = {
+    scaleMin = 0.60,
+    scaleMax = 1.40,
+    bottomMin = 1,
+    bottomMax = 35,
+    leftMin = 55,
+    leftMax = 97
+}
+
+Config.Debug = false
