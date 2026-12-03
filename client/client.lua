@@ -252,22 +252,22 @@ if Config.SettingsKey and Config.SettingsKey ~= '' then
     RegisterKeyMapping(Config.SettingsCommand, 'DANIELGDM180 HUD: Open settings', 'keyboard', Config.SettingsKey)
 end
 
-RegisterNuiCallback('saveHudSettings', function(data, cb)
+RegisterNUICallback('saveHudSettings', function(data, cb)
     saveSettings(data)
     cb({ ok = true, settings = currentHudSettings })
 end)
 
-RegisterNuiCallback('resetHudSettings', function(_, cb)
+RegisterNUICallback('resetHudSettings', function(_, cb)
     local settings = resetSettings()
     cb({ ok = true, settings = settings })
 end)
 
-RegisterNuiCallback('closeUI', function(_, cb)
+RegisterNUICallback('closeUI', function(_, cb)
     closeSettings()
     cb({ ok = true })
 end)
 
-RegisterNuiCallback('uiReady', function(_, cb)
+RegisterNUICallback('uiReady', function(_, cb)
     loadSettings()
     cb({ ok = true })
 end)
