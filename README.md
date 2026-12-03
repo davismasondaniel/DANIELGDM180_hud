@@ -1,79 +1,55 @@
-# DANIELGDM180_hud 2.0
+# DANIELGDM180_hud 2.1
 
-Vehicle HUD — circular speedometer/RPM gauge, fuel and engine health bars, live odometer, gear indicator, and a seatbelt/ejection system. Red/black cyberpunk theme.
+A standalone FiveM vehicle HUD retaining the original **red/black design**, circular gauge and layout settings while fixing stability and compatibility issues.
 
 ## Features
 
-- **Circular gauge cluster** — speed readout with an RPM sweep ring (ticks labeled in thousands of RPM), gear indicator (auto-detects `R` vs `N` from velocity, since gear `0` covers both).
-- **Fuel bar** — pulled from `LegacyFuel`.
-- **Engine health bar** — pulled from the vehicle's engine health; turns red under 30%.
-- **Live odometer** — pulled from `jg-vehiclemileage`, auto-detects miles/km and refreshes every 500ms (decoupled from the main HUD refresh rate).
-- **Seatbelt system** — toggle key, blocks vehicle exit while buckled, and ejects the player (with ragdoll) on rapid deceleration while unbuckled.
-- **HUD settings menu** — in-game sliders for scale, vertical, and horizontal position, saved per-player via KVP and restored on join.
-- **Pause-menu aware** — HUD hides automatically when the pause menu/map is open.
-- **Performance-conscious client** — single merged thread for HUD push + seatbelt/ejection logic, NUI messages only sent when a displayed value actually changes, cached export handles.
-
-## Dependencies
-
-- [`ox_lib`](https://github.com/overextended/ox_lib)
-- [`LegacyFuel`](https://github.com/davismasondaniel/LegacyFuel)
-- [jg-vehiclemileage] use this one if vMenu (https://github.com/davismasondaniel/jg-vehiclemileage) or (https://github.com/jgscripts/jg-vehiclemileage) for QBCore, QBox & ESX
+- Circular speedometer/RPM gauge, gear and reverse indicator.
+- MPH or KMH display.
+- Native GTA fuel by default; optional LegacyFuel integration.
+- Optional jg-vehiclemileage odometer.
+- Seatbelt toggle and reliable frame-by-frame vehicle-exit blocking.
+- Optional crash ejection with configurable thresholds and cooldown.
+- Saved HUD position/scale with validation and a namespaced KVP key.
+- Pause-menu-aware HUD and settings.
+- Works without QBCore, QBox, ESX or ox_lib.
 
 ## Installation
 
-1. Copy this resource into your server's `resources` folder as `DANIELGDM180_hud`.
-2. Make sure `ox_lib`, `LegacyFuel`, and `jg-vehiclemileage` are installed and started **before** this resource.
-3. Add to your `server.cfg`:
-   ```
-   ensure ox_lib
-   ensure LegacyFuel
-   ensure jg-vehiclemileage
-   ensure DANIELGDM180_hud
-   ```
-4. Restart the resource or your server.
+1. Place this folder in your server resources as \`DANIELGDM180_hud\`.
+2. Add \`ensure DANIELGDM180_hud\` to server.cfg.
+3. Restart the resource/server.
 
-## Configuration (`config.lua`)
+No framework or third-party resource is required for the core HUD.
 
-| Setting | Default | Description |
-|---|---|---|
-| `Config.ToggleSeatbeltKey` | `'B'` | Keybind to toggle the seatbelt. |
-| `Config.HUDSettings` | `''` (unbound) | Keybind to open the HUD settings menu. |
-| `Config.RefreshRate` | `100` (ms) | HUD data push interval. Lower = smoother, more resource intensive. |
-| `Config.KvpKey` | `'change me'` | KVP namespace used to persist each player's HUD position/scale. |
-| `Config.DefaultHudSettings` | `scale 0.80, bottom 2, left 91` | Default HUD position/scale on first run and when a player hits "Reset" in the settings menu. |
+## Optional integrations
 
-## Commands & Keybinds
+- **LegacyFuel:** set \`Config.FuelProvider = 'legacyfuel'\`. If the resource is stopped or its export errors, native GTA fuel is used.
+- **jg-vehiclemileage:** set \`Config.MileageEnabled = true\` and start the configured resource. If it is absent, the odometer displays no value and the HUD continues normally.
+- **ox_lib:** if started, notifications use ox_lib; otherwise native GTA feed notifications are used.
 
-| Command | Default Key | Description |
-|---|---|---|
-| `toggleSeatbelt` | `B` | Buckle/unbuckle the seatbelt (only while in a vehicle). |
-| `hudsettings` | Unbound | Opens the HUD position/scale settings menu. `Esc` or `T` closes it. |
+## Configuration
 
-Both are registered with `RegisterKeyMapping`, so players can also rebind them from FiveM's native keybind settings.
+See \`config.lua\`:
+- \`SpeedUnit\`: \`'mph'\` or \`'kmh'\`.
+- \`RefreshRate\`: HUD update interval in milliseconds.
+- \`FuelProvider\` / \`FuelResource\`: optional fuel provider.
+- \`MileageEnabled\` / \`MileageResource\`: optional mileage provider.
+- \`ToggleSeatbeltKey\`: default seatbelt key (B).
+- \`HUDSettings\`: optional keybind for the settings command.
+- \`KvpKey\`: per-player settings namespace.
+- \`EjectionEnabled\`, \`EjectionMinSpeed\`, \`EjectionDeceleration\`, \`EjectionCooldown\`, \`RagdollDuration\`: crash behaviour.
+- \`DefaultHudSettings\`: scale and screen position.
 
-## How it works
+## Commands
 
-- `client/client.lua` runs a single merged thread that polls vehicle state (speed, RPM, fuel, engine health, gear/reverse, mileage) at `Config.RefreshRate` and pushes changed values to the NUI via `SendNUIMessage`. It also handles seatbelt-based exit blocking and the ejection-on-crash logic.
-- `html/ui.html` renders the gauge cluster and side panel, plays the buckle/unbuckle sounds, and hosts the settings menu, which posts back to the client via NUI callbacks (`saveHudSettings`, `resetHudSettings`, `closeUI`, `uiReady`).
-- HUD position/scale are persisted per-player with `SetResourceKvp`/`GetResourceKvpString` and reapplied automatically when the resource starts.
+- \`/toggleSeatbelt\` — toggle seatbelt while in a vehicle.
+- \`/hudsettings\` — open the settings menu.
 
-## File structure
+Players can rebind registered commands in FiveM key bindings.
 
-```
-DANIELGDM180_hud/
-├── fxmanifest.lua
-├── config.lua
-├── client/
-│   └── client.lua
-└── html/
-    ├── ui.html
-    ├── fuel-icon.png
-    ├── engine-icon.png
-    └── sounds/
-        ├── buckle.ogg
-        └── unbuckle.ogg
-```
+## Notes
 
-## Credits
+This is a standalone/vMenu-friendly resource. No framework, database, ox_lib, LegacyFuel or mileage resource is mandatory. Mileage conversion follows the vMenu-compatible jg-vehiclemileage export contract used by the previous version; verify the selected mileage fork's export behaviour on your server.
 
 Developed by **DANIELGDM180**.
