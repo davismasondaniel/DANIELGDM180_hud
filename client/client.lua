@@ -21,10 +21,6 @@ local function clamp(value, minValue, maxValue, fallback)
 end
 
 local function notify(kind, title, description)
-    if GetResourceState('ox_lib') == 'started' and lib and lib.notify then
-        lib.notify({ title = title or 'DANIELGDM180 HUD', description = description, type = kind or 'inform' })
-        return
-    end
     BeginTextCommandThefeedPost('STRING')
     AddTextComponentSubstringPlayerName(('~r~%s~s~ %s'):format(title or '180 HUD', description or ''))
     EndTextCommandThefeedPostTicker(false, false)
