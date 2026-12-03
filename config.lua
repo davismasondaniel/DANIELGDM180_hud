@@ -1,29 +1,25 @@
--- config.lua
--- This file is used to configure keybinds for the car HUD script.
-
 Config = {}
 
--- Keybind for toggling the seatbelt
--- Default: "B" (keyboard)
--- You can find a list of FiveM keybinds here: https://docs.fivem.net/docs/game-references/controls/
 Config.ToggleSeatbeltKey = 'B'
-
--- Refresh rate for the HUD updates in milliseconds
--- A lower value means more frequent updates (smoother but more resource intensive)
--- A higher value means less frequent updates (less smooth but less resource intensive)
--- Default: 100 (10 frames per second)
 Config.RefreshRate = 100
+Config.HUDSettings = '' -- Empty = unbound; /hudsettings remains available
+Config.KvpKey = 'danielgdm180_hud:settings:v2'
 
--- Keybind for toggling the HUDSetting
--- Default: "" (keyboard)
--- You can find a list of FiveM keybinds here: https://docs.fivem.net/docs/game-references/controls/
-Config.HUDSettings = ''
+Config.SpeedUnit = 'mph' -- 'mph' or 'kmh'
 
--- KVP key used to persist HUD position/scale settings (per-player, via SetResourceKvp)
--- Change this if it clashes with another resource's KVP namespace
-Config.KvpKey = 'change me'
+-- Optional integrations. Native GTA fuel is used unless LegacyFuel is selected.
+Config.FuelProvider = 'native' -- 'native' or 'legacyfuel'
+Config.FuelResource = 'LegacyFuel'
+Config.MileageEnabled = true
+Config.MileageResource = 'jg-vehiclemileage'
 
--- Default HUD position/scale, used on first run and by the "Reset" button in the settings menu
+Config.SeatbeltEnabled = true
+Config.EjectionEnabled = true
+Config.EjectionMinSpeed = 20.0 -- m/s
+Config.EjectionDeceleration = 10.0 -- m/s lost between samples
+Config.EjectionCooldown = 5000
+Config.RagdollDuration = 5000
+
 Config.DefaultHudSettings = {
     scale = 0.80,
     bottom = 2,
