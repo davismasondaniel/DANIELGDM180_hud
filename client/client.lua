@@ -1,312 +1,356 @@
+local RESOURCE = GetCurrentResourceName()
+
 local seatbeltOn = false
-local lastSeatbeltStatus = false -- Tracks the last sent seatbelt status
-local uiHiddenByPause = false -- Tracks whether we hid the UI due to pause/map
-
--- Default HUD settings (configurable in config.lua)
-local defaultHudSettings = Config.DefaultHudSettings
-
--- Current HUD settings, loaded from KVP or default
+local settingsOpen = false
+local paused = false
+local wasInVehicle = false
+local lastSpeed = 0.0
+local lastEjectionAt = 0
+local lastMileageFetch = 0
+local cachedMileage = nil
+local mileageUnit = 'mi'
+local mileageUnitLoaded = false
+local lastSent = {}
 local currentHudSettings = {}
 
--- Cache export tables once instead of re-resolving them via the exports
--- metatable on every tick (cheap, but adds up at 10hz+ over long sessions).
-local LegacyFuel = exports['LegacyFuel']
-local VehicleMileage = exports['jg-vehiclemileage']
-
--- jg-vehiclemileage unit ("miles" or "kilometers"), fetched once and cached
-local mileageUnit = nil
-local mileageUnitAbbr = 'mi'
-local mileageUnitTriesLeft = 5 -- stop retrying forever if the export never resolves
-
-local function getMileageUnit()
-    if mileageUnit or mileageUnitTriesLeft <= 0 then return end
-    local ok, unit = pcall(function()
-        return VehicleMileage:getUnit()
-    end)
-    if ok and unit then
-        mileageUnit = unit
-        mileageUnitAbbr = (unit == 'kilometers') and 'km' or 'mi'
-    else
-        mileageUnitTriesLeft = mileageUnitTriesLeft - 1
+local function debugPrint(message)
+    if Config.Debug then
+        print(('[%s] %s'):format(RESOURCE, tostring(message)))
     end
 end
 
--- Mileage doesn't need to be re-fetched at the full HUD refresh rate since
--- it's only ever displayed as a floored integer. Throttle it separately.
-local MILEAGE_REFRESH_MS = 500
-local lastMileageFetch = 0
-local cachedMileage = 0
-
-local function getMileage(now)
-    if now - lastMileageFetch < MILEAGE_REFRESH_MS then
-        return cachedMileage
-    end
-    lastMileageFetch = now
-
-    getMileageUnit()
-
-    local ok, mileageKm = pcall(function()
-        return VehicleMileage:getMileage()
-    end)
-    if ok and mileageKm then
-        local mileage = (mileageUnit == 'kilometers') and mileageKm or (mileageKm * 0.621371)
-        cachedMileage = math.floor(mileage)
-    end
-    return cachedMileage
+local function clamp(value, minValue, maxValue)
+    value = tonumber(value)
+    if not value then return nil end
+    return math.max(minValue, math.min(maxValue, value))
 end
 
-local function notify(type, title, description)
-    lib.notify({
-        title = title or 'Vehicle',
-        description = description,
-        type = type or 'inform' -- success | error | warning | inform
-    })
-end
-
--- Force the player into ragdoll for a duration (ms). Re-applies periodically
--- for reliability without spinning at Wait(0) (a 5s Wait(0) loop is a
--- needless full-tick-rate spin; ragdoll doesn't need re-checking every frame).
-local function forceRagdoll(ped, durationMs)
-    if not ped or ped == 0 then return end
-    durationMs = durationMs or 3000
-
-    -- Some scripts disable ragdoll; re-enable it.
-    SetPedCanRagdoll(ped, true)
-
-    local endTime = GetGameTimer() + durationMs
-    CreateThread(function()
-        while GetGameTimer() < endTime do
-            if not IsPedRagdoll(ped) then
-                SetPedToRagdoll(ped, 1000, 1000, 0, false, false, false)
-            end
-            Wait(50)
-        end
-    end)
-end
-
--- Function to load HUD settings from KVP
-local function loadHudSettings()
-    local savedSettings = GetResourceKvpString(Config.KvpKey)
-    if savedSettings then
-        currentHudSettings = json.decode(savedSettings)
-        -- Ensure all keys exist, use default if not
-        currentHudSettings.scale = currentHudSettings.scale or defaultHudSettings.scale
-        currentHudSettings.bottom = currentHudSettings.bottom or defaultHudSettings.bottom
-        currentHudSettings.left = currentHudSettings.left or defaultHudSettings.left
-    else
-        currentHudSettings = defaultHudSettings
+local function notify(message, kind)
+    if lib and lib.notify then
+        lib.notify({
+            title = 'DANIELGDM180 HUD',
+            description = message,
+            type = kind or 'inform'
+        })
+        return
     end
-    -- Send loaded settings to UI immediately
+
+    BeginTextCommandThefeedPost('STRING')
+    AddTextComponentSubstringPlayerName(('~r~180 HUD~s~ %s'):format(message))
+    EndTextCommandThefeedPostTicker(false, false)
+end
+
+local function sanitiseSettings(settings)
+    settings = type(settings) == 'table' and settings or {}
+    local limits = Config.SettingsLimits
+    local defaults = Config.DefaultHudSettings
+
+    return {
+        scale = clamp(settings.scale, limits.scaleMin, limits.scaleMax) or defaults.scale,
+        bottom = clamp(settings.bottom, limits.bottomMin, limits.bottomMax) or defaults.bottom,
+        left = clamp(settings.left, limits.leftMin, limits.leftMax) or defaults.left
+    }
+end
+
+local function applySettings(settings)
+    currentHudSettings = sanitiseSettings(settings)
     SendNUIMessage({
         type = 'applySettings',
         settings = currentHudSettings
     })
 end
 
--- Function to save HUD settings to KVP
-local function saveHudSettings(settings)
-    SetResourceKvp(Config.KvpKey, json.encode(settings))
-    currentHudSettings = settings
-    notify('success', 'HUD', 'HUD settings saved!')
-end
-
--- Function to reset HUD settings to default
-local function resetHudSettings()
-    SetResourceKvp(Config.KvpKey, json.encode(defaultHudSettings))
-    currentHudSettings = defaultHudSettings
-    notify('info', 'HUD', 'HUD settings reset to default!')
-end
-
--- Register command to toggle seatbelt
-RegisterCommand('toggleSeatbelt', function()
-    local ped = PlayerPedId()
-
-    -- Only allow toggling if in a vehicle
-    if IsPedInAnyVehicle(ped, false) then
-        seatbeltOn = not seatbeltOn
-        -- Only send seatbelt message and play sound if the status actually changed
-        if seatbeltOn ~= lastSeatbeltStatus then
-            SendNUIMessage({
-                type = 'seatbelt',
-                status = seatbeltOn,
-                playSound = seatbeltOn and 'buckle' or 'unbuckle'
-            })
-            lastSeatbeltStatus = seatbeltOn
-
-            if seatbeltOn then
-                notify('success', 'HUD', 'Seatbelt ON')
-            else
-                notify('error', 'HUD', 'Seatbelt OFF')
-            end
+local function loadSettings()
+    local saved = GetResourceKvpString(Config.KvpKey)
+    if saved and saved ~= '' then
+        local ok, decoded = pcall(json.decode, saved)
+        if ok and type(decoded) == 'table' then
+            applySettings(decoded)
+            return
         end
+        debugPrint('Saved settings were invalid; restoring defaults.')
     end
-end, false)
 
-RegisterKeyMapping('toggleSeatbelt', 'Toggle Seatbelt', 'keyboard', Config.ToggleSeatbeltKey)
+    applySettings(Config.DefaultHudSettings)
+end
 
--- Register command to open HUD settings menu
-RegisterCommand('hudsettings', function()
+local function saveSettings(settings)
+    currentHudSettings = sanitiseSettings(settings)
+    SetResourceKvp(Config.KvpKey, json.encode(currentHudSettings))
+    SendNUIMessage({ type = 'applySettings', settings = currentHudSettings })
+    notify('HUD layout saved.', 'success')
+end
+
+local function resetSettings()
+    currentHudSettings = sanitiseSettings(Config.DefaultHudSettings)
+    SetResourceKvp(Config.KvpKey, json.encode(currentHudSettings))
+    SendNUIMessage({ type = 'applySettings', settings = currentHudSettings })
+    notify('HUD layout reset.', 'inform')
+    return currentHudSettings
+end
+
+local function closeSettings()
+    if not settingsOpen then
+        SetNuiFocus(false, false)
+        return
+    end
+
+    settingsOpen = false
+    SetNuiFocus(false, false)
+    SendNUIMessage({ type = 'closeSettings' })
+end
+
+local function openSettings()
+    if paused then return end
+    settingsOpen = true
     SetNuiFocus(true, true)
     SendNUIMessage({
         type = 'openSettings',
         settings = currentHudSettings
     })
+end
+
+local function getFuel(vehicle)
+    if Config.FuelProvider == 'legacyfuel'
+        and GetResourceState(Config.FuelResource) == 'started' then
+        local ok, value = pcall(function()
+            return exports[Config.FuelResource]:GetFuel(vehicle)
+        end)
+        if ok and tonumber(value) then
+            return clamp(value, 0, 100) or 0
+        end
+        debugPrint('LegacyFuel export failed; using native fuel level.')
+    end
+
+    return clamp(GetVehicleFuelLevel(vehicle), 0, 100) or 0
+end
+
+local function getMileage()
+    if not Config.MileageEnabled or GetResourceState(Config.MileageResource) ~= 'started' then
+        return nil, mileageUnit
+    end
+
+    local now = GetGameTimer()
+    if now - lastMileageFetch >= 1000 then
+        lastMileageFetch = now
+
+        local mileageExport = exports[Config.MileageResource]
+        if not mileageUnitLoaded then
+            local ok, unit = pcall(function()
+                return mileageExport:getUnit()
+            end)
+            if ok and (unit == 'miles' or unit == 'kilometers') then
+                mileageUnit = unit == 'kilometers' and 'km' or 'mi'
+                mileageUnitLoaded = true
+            end
+        end
+
+        local ok, value = pcall(function()
+            return mileageExport:getMileage()
+        end)
+
+        if ok and tonumber(value) then
+            local mileage = tonumber(value)
+            if mileageUnit == 'mi' then
+                mileage = mileage * 0.621371
+            end
+            cachedMileage = math.max(0, math.floor(mileage))
+        else
+            debugPrint('Mileage export unavailable or returned invalid data.')
+        end
+    end
+
+    return cachedMileage, mileageUnit
+end
+
+local function sendHud(data)
+    local changed = false
+    for key, value in pairs(data) do
+        if lastSent[key] ~= value then
+            changed = true
+            break
+        end
+    end
+
+    if changed then
+        data.type = 'hud'
+        SendNUIMessage(data)
+        for key, value in pairs(data) do
+            if key ~= 'type' then lastSent[key] = value end
+        end
+    end
+end
+
+local function setSeatbelt(state, playSound)
+    if not Config.SeatbeltEnabled then state = false end
+    if seatbeltOn == state then return end
+
+    seatbeltOn = state
+    SendNUIMessage({
+        type = 'seatbelt',
+        status = seatbeltOn,
+        playSound = playSound and (seatbeltOn and 'buckle' or 'unbuckle') or nil
+    })
+
+    if seatbeltOn then
+        notify('Seatbelt fastened.', 'success')
+    else
+        notify('Seatbelt unfastened.', 'warning')
+    end
+end
+
+local function ejectPlayer(ped, vehicle, speed)
+    local now = GetGameTimer()
+    if now - lastEjectionAt < Config.EjectionCooldown then return end
+    lastEjectionAt = now
+
+    local forward = GetEntityForwardVector(vehicle)
+    local coords = GetEntityCoords(ped)
+
+    setSeatbelt(false, true)
+    TaskLeaveVehicle(ped, vehicle, 4160)
+
+    CreateThread(function()
+        Wait(150)
+        if DoesEntityExist(ped) then
+            SetEntityCoords(
+                ped,
+                coords.x + forward.x * 1.5,
+                coords.y + forward.y * 1.5,
+                coords.z - 0.25,
+                false, false, false, false
+            )
+            SetEntityVelocity(ped, forward.x * speed, forward.y * speed, 1.0)
+            SetPedCanRagdoll(ped, true)
+            SetPedToRagdoll(ped, Config.RagdollDuration, Config.RagdollDuration, 0, false, false, false)
+        end
+    end)
+
+    notify('You were thrown from the vehicle!', 'error')
+end
+
+RegisterCommand('toggleSeatbelt', function()
+    if not Config.SeatbeltEnabled then return end
+
+    local ped = PlayerPedId()
+    if IsPedInAnyVehicle(ped, false) then
+        setSeatbelt(not seatbeltOn, true)
+    end
 end, false)
 
-RegisterKeyMapping('hudsettings', 'Open HUD Settings', 'keyboard', Config.HUDSettings)
+RegisterKeyMapping('toggleSeatbelt', 'DANIELGDM180 HUD: Toggle seatbelt', 'keyboard', Config.ToggleSeatbeltKey)
 
--- NUI Callbacks
+RegisterCommand(Config.SettingsCommand, function()
+    if settingsOpen then
+        closeSettings()
+    else
+        openSettings()
+    end
+end, false)
+
+if Config.SettingsKey and Config.SettingsKey ~= '' then
+    RegisterKeyMapping(Config.SettingsCommand, 'DANIELGDM180 HUD: Open settings', 'keyboard', Config.SettingsKey)
+end
+
 RegisterNuiCallback('saveHudSettings', function(data, cb)
-    saveHudSettings(data)
-    cb('ok')
+    saveSettings(data)
+    cb({ ok = true, settings = currentHudSettings })
 end)
 
-RegisterNuiCallback('resetHudSettings', function(data, cb)
-    resetHudSettings()
-    -- Return the actual default settings so the UI applies the same values
-    -- that were just persisted, instead of the UI's own hardcoded guess.
-    cb(defaultHudSettings)
+RegisterNuiCallback('resetHudSettings', function(_, cb)
+    local settings = resetSettings()
+    cb({ ok = true, settings = settings })
 end)
 
-RegisterNuiCallback('closeUI', function(data, cb)
-    SetNuiFocus(false, false)
-    cb('ok')
+RegisterNuiCallback('closeUI', function(_, cb)
+    closeSettings()
+    cb({ ok = true })
 end)
 
-RegisterNuiCallback('uiReady', function(data, cb)
-    loadHudSettings()
-    cb('ok')
+RegisterNuiCallback('uiReady', function(_, cb)
+    loadSettings()
+    cb({ ok = true })
 end)
 
--- Last payload actually sent to the NUI, so we can skip redundant
--- SendNUIMessage/postMessage calls when nothing the player would see changed
--- (e.g. idling with a full tank and no RPM movement).
-local lastSent = {
-    display = nil, speed = nil, fuel = nil, engine = nil,
-    seatbelt = nil, gear = nil, reverse = nil, rpm = nil, mileage = nil
-}
-
-local wasInVehicle = false
-local lastSpeed = 0
-
--- Single merged loop: HUD data push + seatbelt/ejection logic.
--- Previously these were two separate CreateThread loops each doing their own
--- PlayerPedId()/GetVehiclePedIsIn() native calls at similar rates - merged
--- here to halve those native calls and the thread/Wait overhead per tick.
 CreateThread(function()
     while true do
-        Wait(Config.RefreshRate)
-
-        -- Hide NUI while pause menu / map is open (ESC -> Map)
-        local paused = IsPauseMenuActive()
-        if paused then
-            if not uiHiddenByPause then
-                uiHiddenByPause = true
-                SendNUIMessage({ type = 'pause', active = true })
-                SendNUIMessage({ type = 'hud', display = false })
-                lastSent.display = false
-            end
-            goto continue
-        elseif uiHiddenByPause then
-            uiHiddenByPause = false
-            SendNUIMessage({ type = 'pause', active = false })
-        end
-
+        local waitTime = Config.IdleRefreshRate
         local ped = PlayerPedId()
         local inVehicle = IsPedInAnyVehicle(ped, false)
+        local pauseActive = IsPauseMenuActive()
 
-        if inVehicle then
-            local vehicle = GetVehiclePedIsIn(ped, false)
-            wasInVehicle = true
-
-            local currentSpeed = GetEntitySpeed(vehicle)
-            local speed = math.floor(currentSpeed * 2.23694)
-            local fuel = LegacyFuel:GetFuel(vehicle)
-            local gear = GetVehicleCurrentGear(vehicle)
-            local rpm = math.floor(GetVehicleCurrentRpm(vehicle) * 10000)
-            local enginePercent = GetVehicleEngineHealth(vehicle) / 10
-            local mileage = getMileage(GetGameTimer())
-
-            -- GetVehicleCurrentGear returns 0 for BOTH reverse and neutral/parked,
-            -- so gear alone can't tell them apart. Use the local-space speed
-            -- vector's y-component to detect whether the vehicle is actually
-            -- moving backwards.
-            local reverse = false
-            if gear == 0 then
-                local localSpeed = GetEntitySpeedVector(vehicle, true)
-                reverse = localSpeed.y < -0.5
-            end
-
-            -- Only touch the NUI bridge when something actually changed.
-            if lastSent.display ~= true or speed ~= lastSent.speed or fuel ~= lastSent.fuel
-                or enginePercent ~= lastSent.engine or seatbeltOn ~= lastSent.seatbelt
-                or gear ~= lastSent.gear or reverse ~= lastSent.reverse
-                or rpm ~= lastSent.rpm or mileage ~= lastSent.mileage then
-
-                SendNUIMessage({
-                    type = 'hud',
-                    display = true,
-                    speed = speed,
-                    fuel = fuel,
-                    engine = enginePercent,
-                    seatbelt = seatbeltOn,
-                    gear = gear,
-                    reverse = reverse,
-                    rpm = rpm,
-                    mileage = mileage,
-                    mileageUnit = mileageUnitAbbr
-                })
-
-                lastSent.display = true
-                lastSent.speed = speed
-                lastSent.fuel = fuel
-                lastSent.engine = enginePercent
-                lastSent.seatbelt = seatbeltOn
-                lastSent.gear = gear
-                lastSent.reverse = reverse
-                lastSent.rpm = rpm
-                lastSent.mileage = mileage
-            end
-
-            -- Prevent player from exiting vehicle if seatbelt is on
-            if seatbeltOn then
-                DisableControlAction(0, 75, true) -- INPUTGROUP_VEHICLE / INPUT_VEHICLE_EXIT
-            end
-
-            -- Eject player if seatbelt is off and there's a rapid deceleration
-            if not seatbeltOn and currentSpeed < lastSpeed - 10.0 and lastSpeed > 20.0 then
-                local coords = GetEntityCoords(ped)
-                local forwardVector = GetEntityForwardVector(vehicle)
-                TaskLeaveVehicle(ped, vehicle, 16)
-                Wait(200)
-                SetEntityCoords(ped, coords.x + forwardVector.x, coords.y + forwardVector.y, coords.z - 0.5)
-                SetEntityVelocity(ped, forwardVector.x * lastSpeed, forwardVector.y * lastSpeed, 0.0)
-                forceRagdoll(ped, 5000)
-                notify('warning', 'HUD', 'You were ejected from the vehicle!')
-            end
-
-            lastSpeed = currentSpeed
-        else
-            if wasInVehicle then
-                if lastSent.display ~= false then
-                    SendNUIMessage({ type = 'hud', display = false })
-                    lastSent.display = false
-                end
-                if seatbeltOn then
-                    seatbeltOn = false
-                    SendNUIMessage({
-                        type = 'seatbelt',
-                        status = seatbeltOn,
-                        playSound = 'unbuckle'
-                    })
-                    lastSeatbeltStatus = seatbeltOn
-                    notify('error', 'HUD', 'Seatbelt OFF (Left Vehicle)')
-                end
-            end
-            wasInVehicle = false
-            lastSpeed = 0
+        if pauseActive ~= paused then
+            paused = pauseActive
+            SendNUIMessage({ type = 'pause', active = paused })
+            if paused and settingsOpen then closeSettings() end
         end
 
-        ::continue::
+        if inVehicle and not paused then
+            waitTime = Config.RefreshRate
+            local vehicle = GetVehiclePedIsIn(ped, false)
+            local speedMs = GetEntitySpeed(vehicle)
+            local speed = speedMs * (Config.SpeedUnit == 'kmh' and 3.6 or 2.236936)
+            local gear = GetVehicleCurrentGear(vehicle)
+            local localVelocity = GetEntitySpeedVector(vehicle, true)
+            local reverse = gear == 0 and localVelocity.y < -0.5
+            local engine = clamp(GetVehicleEngineHealth(vehicle) / 10, 0, 100) or 0
+            local rpm = clamp(GetVehicleCurrentRpm(vehicle) * 100, 0, 100) or 0
+            local mileage, mileageUnitValue = getMileage()
+
+            sendHud({
+                display = true,
+                speed = math.floor(speed + 0.5),
+                speedUnit = Config.SpeedUnit == 'kmh' and 'KMH' or 'MPH',
+                fuel = math.floor(getFuel(vehicle) + 0.5),
+                engine = math.floor(engine + 0.5),
+                gear = gear,
+                reverse = reverse,
+                rpm = math.floor(rpm + 0.5),
+                mileage = mileage,
+                mileageUnit = mileageUnitValue
+            })
+
+            if Config.EjectionEnabled and not seatbeltOn
+                and lastSpeed >= Config.EjectionMinSpeed
+                and (lastSpeed - speedMs) >= Config.EjectionDeceleration then
+                ejectPlayer(ped, vehicle, lastSpeed)
+            end
+
+            lastSpeed = speedMs
+            wasInVehicle = true
+        else
+            if wasInVehicle then
+                sendHud({ display = false })
+                if seatbeltOn then setSeatbelt(false, true) end
+                wasInVehicle = false
+            end
+            lastSpeed = 0.0
+        end
+
+        Wait(waitTime)
     end
+end)
+
+-- Control 75 must be disabled every frame while buckled. Keeping this separate
+-- from the slower HUD update loop prevents the exit control leaking through.
+CreateThread(function()
+    while true do
+        if seatbeltOn and IsPedInAnyVehicle(PlayerPedId(), false) then
+            DisableControlAction(0, 75, true)
+            Wait(0)
+        else
+            Wait(250)
+        end
+    end
+end)
+
+AddEventHandler('onResourceStop', function(resourceName)
+    if resourceName ~= RESOURCE then return end
+    SetNuiFocus(false, false)
+end)
+
+CreateThread(function()
+    Wait(500)
+    loadSettings()
+    SendNUIMessage({ type = 'pause', active = IsPauseMenuActive() })
 end)
