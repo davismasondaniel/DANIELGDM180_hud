@@ -1,61 +1,71 @@
-# DANIELGDM180_hud 2.0
+# DANIELGDM180_hud 2.1.0
 
-Vehicle HUD — circular speedometer/RPM gauge, fuel and engine health bars, live odometer, gear indicator, and a seatbelt/ejection system. Red/black cyberpunk theme.
+A lightweight red-and-black FiveM vehicle HUD featuring a speedometer, RPM gauge, gear indicator, fuel and engine condition bars, odometer, configurable positioning, and a seatbelt/ejection system.
 
-## Features
+## Highlights
 
-- **Circular gauge cluster** — speed readout with an RPM sweep ring (ticks labeled in thousands of RPM), gear indicator (auto-detects `R` vs `N` from velocity, since gear `0` covers both).
-- **Fuel bar** — pulled from `LegacyFuel`.
-- **Engine health bar** — pulled from the vehicle's engine health; turns red under 30%.
-- **Live odometer** — pulled from `jg-vehiclemileage`, auto-detects miles/km and refreshes every 500ms (decoupled from the main HUD refresh rate).
-- **Seatbelt system** — toggle key, blocks vehicle exit while buckled, and ejects the player (with ragdoll) on rapid deceleration while unbuckled.
-- **HUD settings menu** — in-game sliders for scale, vertical, and horizontal position, saved per-player via KVP and restored on join.
-- **Pause-menu aware** — HUD hides automatically when the pause menu/map is open.
-- **Performance-conscious client** — single merged thread for HUD push + seatbelt/ejection logic, NUI messages only sent when a displayed value actually changes, cached export handles.
+- Adaptive client loop: checks vehicle state infrequently while on foot and updates the HUD only while driving.
+- No redundant NUI messages: unchanged HUD values are not resent.
+- Frame-accurate seatbelt exit blocking, without forcing the entire HUD to run at frame rate when unbuckled.
+- Defensive handling for saved settings and external fuel/mileage exports.
+- Validated HUD settings with safe defaults and a resource-specific KVP key.
+- Odometer refresh is independently throttled.
+- Ejection work runs separately so its short vehicle-exit delay does not stall HUD updates.
+- Uses FiveM's `RegisterNUICallback` API.
 
 ## Dependencies
 
-- [`ox_lib`](https://github.com/overextended/ox_lib)
-- [`LegacyFuel`](https://github.com/davismasondaniel/LegacyFuel)
-- [jg-vehiclemileage] use this one if vMenu (https://github.com/davismasondaniel/jg-vehiclemileage) or (https://github.com/jgscripts/jg-vehiclemileage) for QBCore, QBox & ESX
+Start these resources before the HUD:
+
+- [ox_lib](https://github.com/overextended/ox_lib)
+- [LegacyFuel](https://github.com/davismasondaniel/LegacyFuel)
+- [jg-vehiclemileage](https://github.com/jgscripts/jg-vehiclemileage) or your compatible vMenu fork
 
 ## Installation
 
-1. Copy this resource into your server's `resources` folder as `DANIELGDM180_hud`.
-2. Make sure `ox_lib`, `LegacyFuel`, and `jg-vehiclemileage` are installed and started **before** this resource.
-3. Add to your `server.cfg`:
-   ```
-   ensure ox_lib
-   ensure LegacyFuel
-   ensure jg-vehiclemileage
-   ensure DANIELGDM180_hud
-   ```
-4. Restart the resource or your server.
+1. Place this folder in your server resources as `DANIELGDM180_hud`.
+2. Ensure the dependencies are installed and started first.
+3. Add to `server.cfg`:
 
-## Configuration (`config.lua`)
+```cfg
+ensure ox_lib
+ensure LegacyFuel
+ensure jg-vehiclemileage
+ensure DANIELGDM180_hud
+```
 
-| Setting | Default | Description |
+4. Restart the resource/server.
+
+## Configuration
+
+| Setting | Default | Purpose |
+|---|---:|---|
+| `ToggleSeatbeltKey` | `B` | Seatbelt toggle key |
+| `HUDSettings` | unbound | HUD settings menu key |
+| `RefreshRate` | `100 ms` | HUD update interval while driving |
+| `IdleCheckRate` | `1000 ms` | Vehicle detection interval while on foot |
+| `MileageRefreshRate` | `1000 ms` | Odometer export interval |
+| `DisplayMileageUnit` | `mi` | Odometer unit: `mi` or `km` |
+| `KvpKey` | resource-specific | Per-player HUD settings storage |
+| `DefaultHudSettings` | scale 0.80, bottom 2, left 91 | First-run/reset position |
+| `EjectionDeceleration` | `10.0 m/s` | Required sudden speed drop |
+| `MinimumEjectionSpeed` | `20.0 m/s` | Minimum speed before ejection can occur |
+
+## Commands
+
+| Command | Default | Description |
 |---|---|---|
-| `Config.ToggleSeatbeltKey` | `'B'` | Keybind to toggle the seatbelt. |
-| `Config.HUDSettings` | `''` (unbound) | Keybind to open the HUD settings menu. |
-| `Config.RefreshRate` | `100` (ms) | HUD data push interval. Lower = smoother, more resource intensive. |
-| `Config.KvpKey` | `'change me'` | KVP namespace used to persist each player's HUD position/scale. |
-| `Config.DefaultHudSettings` | `scale 0.80, bottom 2, left 91` | Default HUD position/scale on first run and when a player hits "Reset" in the settings menu. |
+| `toggleSeatbelt` | B | Toggle seatbelt while in a vehicle |
+| `hudsettings` | Unbound | Open HUD position/scale settings |
 
-## Commands & Keybinds
+Both commands use FiveM key mappings and can be rebound in the game settings.
 
-| Command | Default Key | Description |
-|---|---|---|
-| `toggleSeatbelt` | `B` | Buckle/unbuckle the seatbelt (only while in a vehicle). |
-| `hudsettings` | Unbound | Opens the HUD position/scale settings menu. `Esc` or `T` closes it. |
+## Notes
 
-Both are registered with `RegisterKeyMapping`, so players can also rebind them from FiveM's native keybind settings.
-
-## How it works
-
-- `client/client.lua` runs a single merged thread that polls vehicle state (speed, RPM, fuel, engine health, gear/reverse, mileage) at `Config.RefreshRate` and pushes changed values to the NUI via `SendNUIMessage`. It also handles seatbelt-based exit blocking and the ejection-on-crash logic.
-- `html/ui.html` renders the gauge cluster and side panel, plays the buckle/unbuckle sounds, and hosts the settings menu, which posts back to the client via NUI callbacks (`saveHudSettings`, `resetHudSettings`, `closeUI`, `uiReady`).
-- HUD position/scale are persisted per-player with `SetResourceKvp`/`GetResourceKvpString` and reapplied automatically when the resource starts.
+- Speed is displayed in MPH.
+- The odometer reads the mileage value and unit from the configured jg-vehiclemileage export, then converts to the HUD's configured display unit.
+- The HUD requires the named dependency resources to be started. If you use a fork with different export names, adapt the mileage/fuel adapter functions in `client/client.lua`.
+- The resource does not add framework dependencies such as ESX, QBCore, or Qbox.
 
 ## File structure
 
@@ -73,7 +83,5 @@ DANIELGDM180_hud/
         ├── buckle.ogg
         └── unbuckle.ogg
 ```
-
-## Credits
 
 Developed by **DANIELGDM180**.
