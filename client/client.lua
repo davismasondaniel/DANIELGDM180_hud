@@ -187,7 +187,7 @@ RegisterNUICallback('uiReady', function(_, cb)
 end)
 
 local function pushHud(data)
-    local changed = false
+    local changed = lastHudPayload.display ~= true
     for key, value in pairs(data) do
         if lastHudPayload[key] ~= value then
             changed = true
