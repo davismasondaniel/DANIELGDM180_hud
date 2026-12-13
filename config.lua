@@ -1,31 +1,28 @@
--- config.lua
--- This file is used to configure keybinds for the car HUD script.
-
 Config = {}
 
--- Keybind for toggling the seatbelt
--- Default: "B" (keyboard)
--- You can find a list of FiveM keybinds here: https://docs.fivem.net/docs/game-references/controls/
+-- Seatbelt and HUD key mappings
 Config.ToggleSeatbeltKey = 'B'
-
--- Refresh rate for the HUD updates in milliseconds
--- A lower value means more frequent updates (smoother but more resource intensive)
--- A higher value means less frequent updates (less smooth but less resource intensive)
--- Default: 100 (10 frames per second)
-Config.RefreshRate = 100
-
--- Keybind for toggling the HUDSetting
--- Default: "" (keyboard)
--- You can find a list of FiveM keybinds here: https://docs.fivem.net/docs/game-references/controls/
 Config.HUDSettings = ''
 
--- KVP key used to persist HUD position/scale settings (per-player, via SetResourceKvp)
--- Change this if it clashes with another resource's KVP namespace
-Config.KvpKey = 'change me'
+-- HUD updates while driving. Seatbelt control blocking remains frame-accurate.
+Config.RefreshRate = 100
+-- Idle vehicle detection is deliberately infrequent to avoid a permanent busy loop.
+Config.IdleCheckRate = 1000
+Config.MileageRefreshRate = 1000
 
--- Default HUD position/scale, used on first run and by the "Reset" button in the settings menu
+-- jg-vehiclemileage source unit is read from its getUnit() export.
+-- Choose the unit displayed by this HUD: 'mi' or 'km'.
+Config.DisplayMileageUnit = 'mi'
+
+-- Use a unique resource-specific KVP key. Existing placeholder keys are unsafe.
+Config.KvpKey = 'DANIELGDM180_hud:settings:v2'
+
 Config.DefaultHudSettings = {
     scale = 0.80,
     bottom = 2,
     left = 91
 }
+
+-- Ejection tuning (metres/second).
+Config.EjectionDeceleration = 10.0
+Config.MinimumEjectionSpeed = 20.0
